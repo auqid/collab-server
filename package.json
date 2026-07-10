@@ -1,0 +1,27 @@
+{
+  "name": "lawtechai-collab-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js",
+    "test": "vitest run src/test"
+  },
+  "dependencies": {
+    "@hocuspocus/extension-redis": "^3.4.4",
+    "@hocuspocus/server": "^3.4.4",
+    "ioredis": "^5.8.1",
+    "jose": "^6.1.3",
+    "prosemirror-model": "^1.25.4",
+    "y-prosemirror": "^1.3.7",
+    "yjs": "^13.6.29"
+  },
+  "devDependencies": {
+    "@types/node": "^24.4.0",
+    "tsx": "^4.20.5",
+    "typescript": "^5.9.2",
+    "vitest": "^4.0.4"
+  }
+}
