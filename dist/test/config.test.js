@@ -14,6 +14,35 @@ describe("collab config loader", () => {
         expect(config.accessCheckIntervalMs).toBe(30_000);
         expect(config.accessCheckFailureGraceMs).toBe(0);
     });
+    it("defaults message-path access caching to 5s and honours 0 (strict mode)", () => {
+        const base = {
+            EDITOR_COLLAB_JWT_SECRET: "secret",
+            EDITOR_COLLAB_JWT_ALGORITHM: "HS256",
+            EDITOR_COLLAB_JWT_ISSUER: "lawtechai.editor.collab",
+            EDITOR_COLLAB_INTERNAL_SERVICE_TOKEN: "service-token",
+            COLLAB_CONTROL_TOKEN: "control-token",
+        };
+        expect(loadConfig(base).messageAccessCheckIntervalMs).toBe(5_000);
+        expect(loadConfig({
+            ...base,
+            COLLAB_MESSAGE_ACCESS_CHECK_INTERVAL_MS: "0",
+        }).messageAccessCheckIntervalMs).toBe(0);
+    });
+    it("falls back to the PaaS-injected PORT when COLLAB_SERVER_PORT is unset", () => {
+        const base = {
+            EDITOR_COLLAB_JWT_SECRET: "secret",
+            EDITOR_COLLAB_JWT_ALGORITHM: "HS256",
+            EDITOR_COLLAB_JWT_ISSUER: "lawtechai.editor.collab",
+            EDITOR_COLLAB_INTERNAL_SERVICE_TOKEN: "service-token",
+            COLLAB_CONTROL_TOKEN: "control-token",
+        };
+        expect(loadConfig({ ...base, PORT: "10000" }).port).toBe(10000);
+        expect(loadConfig({
+            ...base,
+            PORT: "10000",
+            COLLAB_SERVER_PORT: "1234",
+        }).port).toBe(1234);
+    });
     it("rejects clustered startup without redis coordination", () => {
         expect(() => loadConfig({
             EDITOR_COLLAB_JWT_SECRET: "secret",

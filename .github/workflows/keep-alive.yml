@@ -1,0 +1,44 @@
+# Keeps the Render free web service from idling (Render spins free services
+# down after ~15 minutes without inbound HTTP traffic; wake-up takes ~1 min).
+#
+# Setup: in this repo's Settings -> Secrets and variables -> Actions ->
+# Variables, add RENDER_HEALTH_URL, e.g.
+#   https://lawtechai-collab.onrender.com/healthz
+# Without the variable the job exits quietly, so the workflow is safe to keep
+# enabled before the service exists.
+#
+# Notes:
+# - GitHub cron is best-effort and can lag several minutes; a ~10 minute
+#   cadence still keeps the 15-minute idle window from expiring in practice.
+#   For hard guarantees use an external uptime monitor (e.g. UptimeRobot free
+#   plan pings every 5 minutes) instead of or in addition to this.
+# - GitHub disables scheduled workflows after 60 days without repo activity;
+#   any push re-enables them.
+
+name: keep-alive
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping collab server health endpoint
+        env:
+          HEALTH_URL: ${{ vars.RENDER_HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then
+            echo "RENDER_HEALTH_URL repo variable not set; skipping."
+            exit 0
+          fi
+          # Allow a slow response: if the service was asleep, the first hit
+          # both wakes it and counts as traffic.
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 90 "$HEALTH_URL" || true)
+          echo "GET $HEALTH_URL -> $code"
+          if [ "$code" != "200" ]; then
+            echo "::warning::Health ping returned $code (service may be waking up)"
+          fi

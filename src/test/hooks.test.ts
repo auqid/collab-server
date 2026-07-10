@@ -19,7 +19,10 @@ const SERVICE_TOKEN = "hook-test-service-token";
 const CONTROL_TOKEN = "hook-control-token";
 const ISSUER = "lawtechai.editor.collab";
 
-function buildConfig(baseUrl: string): CollabServerConfig {
+function buildConfig(
+  baseUrl: string,
+  overrides: Partial<CollabServerConfig> = {},
+): CollabServerConfig {
   return {
     port: 1234,
     host: "127.0.0.1",
@@ -35,6 +38,10 @@ function buildConfig(baseUrl: string): CollabServerConfig {
     storeMaxDebounceMs: 1000,
     accessCheckIntervalMs: 0,
     accessCheckFailureGraceMs: 0,
+    // 0 = strictest mode: re-check access on every message. The immediate-
+    // revocation tests below rely on this; the message-path caching behavior
+    // has its own test that overrides it.
+    messageAccessCheckIntervalMs: 0,
     wsMaxPayloadBytes: 1024 * 1024,
     documentStatelessWindowMs: 10_000,
     documentStatelessMaxEvents: 100,
@@ -43,6 +50,7 @@ function buildConfig(baseUrl: string): CollabServerConfig {
     redisPort: 6379,
     redisPassword: "",
     redisPrefix: "hocuspocus",
+    ...overrides,
   };
 }
 
@@ -115,6 +123,7 @@ describe("collab hooks security hardening", () => {
   let accessCanComment = true;
   let accessCanRead = true;
   let forceImmutableStore = false;
+  let accessCallCount = 0;
 
   beforeEach(async () => {
     storedState = Buffer.alloc(0);
@@ -124,6 +133,7 @@ describe("collab hooks security hardening", () => {
     accessCanComment = true;
     accessCanRead = true;
     forceImmutableStore = false;
+    accessCallCount = 0;
     canonicalSource = {
       type: "doc",
       content: [
@@ -158,6 +168,7 @@ describe("collab hooks security hardening", () => {
           res.end();
           return;
         }
+        accessCallCount += 1;
         const requestedUserId = accessMatch[1] || "1";
         const userReadOnly = requestedUserId === "1" ? accessReadOnly : false;
         const userCanComment =
@@ -490,6 +501,69 @@ describe("collab hooks security hardening", () => {
     expect(connection.readOnly).toBe(true);
     expect(context.readOnly).toBe(true);
     expect(context.permissions.edit).toBe(false);
+  });
+
+  it("caches message-path access checks within the configured window", async () => {
+    const config = buildConfig(baseUrl, { messageAccessCheckIntervalMs: 60_000 });
+    const hooks = createCollabHooks({
+      config,
+      apiClient: createDjangoApiClient(config),
+    });
+    const token = await signToken(DOC_ID);
+    await hooks.onAuthenticate({
+      token,
+      documentName: DOC_ID,
+      socketId: "socket-cached",
+    });
+    expect(accessCallCount).toBe(1);
+
+    const connection = { readOnly: false, close: vi.fn() };
+    await hooks.connected({
+      socketId: "socket-cached",
+      documentName: DOC_ID,
+      connection,
+    });
+    const context = {
+      readOnly: false,
+      permissions: { read: true, edit: true, comment: true },
+    };
+    await hooks.beforeHandleMessage({
+      socketId: "socket-cached",
+      documentName: DOC_ID,
+      connection,
+      context,
+    });
+    await hooks.beforeHandleMessage({
+      socketId: "socket-cached",
+      documentName: DOC_ID,
+      connection,
+      context,
+    });
+    // Both messages within the window reuse the check done at authenticate.
+    expect(accessCallCount).toBe(1);
+
+    // Explicit control-plane invalidation bypasses the cache: the downgrade on
+    // the Django side is fetched immediately even inside the window, and the
+    // session is closed to force a reconnect under the new permissions.
+    accessReadOnly = true;
+    const response = createMockResponse();
+    await hooks.onRequest({
+      request: createJsonRequest(
+        "/internal/access/invalidate",
+        "POST",
+        { document_id: DOC_ID, user_id: "1", action: "refresh" },
+        { "x-collab-control-token": CONTROL_TOKEN },
+      ),
+      response,
+      instance: { documents: new Map() },
+    }).catch((error: unknown) => {
+      if (error !== null) {
+        throw error;
+      }
+    });
+    expect(response.statusCode).toBe(200);
+    expect(accessCallCount).toBe(2);
+    expect(connection.close).toHaveBeenCalled();
   });
 
   it("materializes authoritative checkpoint through control endpoint", async () => {

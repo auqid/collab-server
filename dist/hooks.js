@@ -321,17 +321,18 @@ export function createCollabHooks({ config, apiClient }) {
             }
         }
     }
-    async function refreshAccess(sessionKey, force = false) {
+    // maxAgeMs: how stale a cached access check may be before Django is asked
+    // again. 0 forces a fresh check (used by explicit control-plane
+    // invalidations so revocations are always immediate).
+    async function refreshAccess(sessionKey, maxAgeMs) {
         const currentSession = sessionAccess.get(sessionKey);
         if (!currentSession) {
             throw new Error("Missing authenticated session");
         }
         setSessionLru(sessionAccess, sessionKey, currentSession);
         const now = Date.now();
-        if (!force && config.accessCheckIntervalMs > 0) {
-            if (now - currentSession.lastCheckedAt < config.accessCheckIntervalMs) {
-                return currentSession;
-            }
+        if (maxAgeMs > 0 && now - currentSession.lastCheckedAt < maxAgeMs) {
+            return currentSession;
         }
         if (currentSession.inFlightCheck) {
             await currentSession.inFlightCheck;
@@ -504,7 +505,7 @@ export function createCollabHooks({ config, apiClient }) {
             try {
                 const priorPermissions = { ...session.permissions };
                 const priorReadOnly = Boolean(session.readOnly);
-                const refreshedSession = await refreshAccess(sessionKey, true);
+                const refreshedSession = await refreshAccess(sessionKey, 0);
                 const changedReadOnly = priorReadOnly !== Boolean(refreshedSession.readOnly);
                 const changedEdit = Boolean(priorPermissions.edit) !== Boolean(refreshedSession.permissions.edit);
                 const changedComment = Boolean(priorPermissions.comment) !== Boolean(refreshedSession.permissions.comment);
@@ -578,7 +579,7 @@ export function createCollabHooks({ config, apiClient }) {
             const priorReadOnly = Boolean(session.readOnly);
             const priorPermissions = { ...session.permissions };
             try {
-                const refreshed = await refreshAccess(sessionKey, true);
+                const refreshed = await refreshAccess(sessionKey, 0);
                 const changedReadOnly = priorReadOnly !== Boolean(refreshed.readOnly);
                 const changedEdit = Boolean(priorPermissions.edit) !== Boolean(refreshed.permissions.edit);
                 const changedComment = Boolean(priorPermissions.comment) !== Boolean(refreshed.permissions.comment);
@@ -607,7 +608,7 @@ export function createCollabHooks({ config, apiClient }) {
         const keys = Array.from(sessionAccess.keys());
         for (const sessionKey of keys) {
             try {
-                await refreshAccess(sessionKey, false);
+                await refreshAccess(sessionKey, config.accessCheckIntervalMs);
             }
             catch {
                 const removed = removeSession(sessionKey);
@@ -704,7 +705,7 @@ export function createCollabHooks({ config, apiClient }) {
                 throw new Error("Missing authenticated session");
             }
             try {
-                const session = await refreshAccess(sessionKey, true);
+                const session = await refreshAccess(sessionKey, config.messageAccessCheckIntervalMs);
                 connection.readOnly = Boolean(session.readOnly);
                 if (context && typeof context === "object") {
                     context.readOnly = Boolean(session.readOnly);
@@ -728,7 +729,7 @@ export function createCollabHooks({ config, apiClient }) {
             }
             let session;
             try {
-                session = await refreshAccess(sessionKey, true);
+                session = await refreshAccess(sessionKey, config.messageAccessCheckIntervalMs);
             }
             catch {
                 removeSession(sessionKey);

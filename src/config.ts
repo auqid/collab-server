@@ -13,6 +13,7 @@ export type CollabServerConfig = {
   storeMaxDebounceMs: number;
   accessCheckIntervalMs: number;
   accessCheckFailureGraceMs: number;
+  messageAccessCheckIntervalMs: number;
   wsMaxPayloadBytes: number;
   documentStatelessWindowMs: number;
   documentStatelessMaxEvents: number;
@@ -66,7 +67,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CollabServerCo
   const rawStoreDebounceMs = readInt(env.COLLAB_STORE_DEBOUNCE_MS, 1500);
   const normalizedStoreDebounceMs = Math.max(1, Math.min(rawStoreDebounceMs, normalizedStoreMaxDebounceMs));
   const config: CollabServerConfig = {
-    port: readInt(env.COLLAB_SERVER_PORT, 1234),
+    // PaaS hosts (Render, Heroku) inject the listen port as PORT; prefer the
+    // explicit COLLAB_SERVER_PORT when both are set.
+    port: readInt(env.COLLAB_SERVER_PORT || env.PORT, 1234),
     host: env.COLLAB_SERVER_HOST || "0.0.0.0",
     nodeEnv: String(env.NODE_ENV || "development").trim().toLowerCase(),
     instanceCount: Math.max(1, readInt(env.COLLAB_INSTANCE_COUNT, 1)),
@@ -80,6 +83,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CollabServerCo
     storeMaxDebounceMs: normalizedStoreMaxDebounceMs,
     accessCheckIntervalMs: readInt(env.COLLAB_ACCESS_CHECK_INTERVAL_MS, 30_000),
     accessCheckFailureGraceMs: readInt(env.COLLAB_ACCESS_CHECK_FAILURE_GRACE_MS, 0, true),
+    // How long a per-session access check stays fresh on the hot message path
+    // (beforeHandleMessage/onStateless). 0 = re-check Django on EVERY message,
+    // which is the strictest posture but adds a cross-service HTTP roundtrip
+    // per keystroke batch — unusable when collab and Django run on different
+    // hosts (e.g. Render + Heroku). Explicit control-plane invalidations from
+    // Django always bypass this cache, so revocations stay immediate.
+    messageAccessCheckIntervalMs: readInt(
+      env.COLLAB_MESSAGE_ACCESS_CHECK_INTERVAL_MS,
+      5_000,
+      true,
+    ),
     wsMaxPayloadBytes: readInt(env.COLLAB_WS_MAX_PAYLOAD_BYTES, 256 * 1024),
     documentStatelessWindowMs: readInt(env.COLLAB_DOC_STATELESS_WINDOW_MS, 10_000),
     documentStatelessMaxEvents: readInt(env.COLLAB_DOC_STATELESS_MAX_EVENTS, 240),

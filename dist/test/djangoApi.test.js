@@ -16,6 +16,7 @@ const CONFIG = {
     storeMaxDebounceMs: 1000,
     accessCheckIntervalMs: 0,
     accessCheckFailureGraceMs: 0,
+    messageAccessCheckIntervalMs: 0,
     wsMaxPayloadBytes: 262144,
     documentStatelessWindowMs: 10000,
     documentStatelessMaxEvents: 240,

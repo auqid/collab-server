@@ -471,9 +471,12 @@ export function createCollabHooks({ config, apiClient }: HookDeps) {
     }
   }
 
+  // maxAgeMs: how stale a cached access check may be before Django is asked
+  // again. 0 forces a fresh check (used by explicit control-plane
+  // invalidations so revocations are always immediate).
   async function refreshAccess(
     sessionKey: string,
-    force: boolean = false,
+    maxAgeMs: number,
   ): Promise<SessionAccess> {
     const currentSession = sessionAccess.get(sessionKey);
     if (!currentSession) {
@@ -482,10 +485,8 @@ export function createCollabHooks({ config, apiClient }: HookDeps) {
     setSessionLru(sessionAccess, sessionKey, currentSession);
 
     const now = Date.now();
-    if (!force && config.accessCheckIntervalMs > 0) {
-      if (now - currentSession.lastCheckedAt < config.accessCheckIntervalMs) {
-        return currentSession;
-      }
+    if (maxAgeMs > 0 && now - currentSession.lastCheckedAt < maxAgeMs) {
+      return currentSession;
     }
 
     if (currentSession.inFlightCheck) {
@@ -690,7 +691,7 @@ export function createCollabHooks({ config, apiClient }: HookDeps) {
       try {
         const priorPermissions = { ...session.permissions };
         const priorReadOnly = Boolean(session.readOnly);
-        const refreshedSession = await refreshAccess(sessionKey, true);
+        const refreshedSession = await refreshAccess(sessionKey, 0);
         const changedReadOnly = priorReadOnly !== Boolean(refreshedSession.readOnly);
         const changedEdit =
           Boolean(priorPermissions.edit) !== Boolean(refreshedSession.permissions.edit);
@@ -778,7 +779,7 @@ export function createCollabHooks({ config, apiClient }: HookDeps) {
       const priorReadOnly = Boolean(session.readOnly);
       const priorPermissions = { ...session.permissions };
       try {
-        const refreshed = await refreshAccess(sessionKey, true);
+        const refreshed = await refreshAccess(sessionKey, 0);
         const changedReadOnly = priorReadOnly !== Boolean(refreshed.readOnly);
         const changedEdit = Boolean(priorPermissions.edit) !== Boolean(refreshed.permissions.edit);
         const changedComment =
@@ -809,7 +810,7 @@ export function createCollabHooks({ config, apiClient }: HookDeps) {
     const keys = Array.from(sessionAccess.keys());
     for (const sessionKey of keys) {
       try {
-        await refreshAccess(sessionKey, false);
+        await refreshAccess(sessionKey, config.accessCheckIntervalMs);
       } catch {
         const removed = removeSession(sessionKey);
         if (removed?.connection) {
@@ -920,7 +921,7 @@ export function createCollabHooks({ config, apiClient }: HookDeps) {
       }
 
       try {
-        const session = await refreshAccess(sessionKey, true);
+        const session = await refreshAccess(sessionKey, config.messageAccessCheckIntervalMs);
         connection.readOnly = Boolean(session.readOnly);
         if (context && typeof context === "object") {
           context.readOnly = Boolean(session.readOnly);
@@ -945,7 +946,7 @@ export function createCollabHooks({ config, apiClient }: HookDeps) {
 
       let session: SessionAccess;
       try {
-        session = await refreshAccess(sessionKey, true);
+        session = await refreshAccess(sessionKey, config.messageAccessCheckIntervalMs);
       } catch {
         removeSession(sessionKey);
         closeConnection(connection, "Access revoked");
