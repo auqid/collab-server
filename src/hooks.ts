@@ -39,6 +39,7 @@ const LIFECYCLE_STATUS_VALUES = new Set([
   "draft",
   "in_review",
   "approved",
+  "finalized",
   "sent_for_signature",
   "signed",
   "archived",
